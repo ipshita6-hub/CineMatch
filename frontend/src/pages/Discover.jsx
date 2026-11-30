@@ -1,28 +1,23 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowDown, ArrowUpRight, Info, Search } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { ArrowUpRight, Info, Search } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useApi } from '../hooks/useApi'
 import { movieApi, recommendationApi, userApi } from '../services/api'
 import MovieRow from '../components/MovieRow'
-import Poster from '../components/Poster'
-import { Counter, SectionMarker } from '../components/Furniture'
+import CarouselHero from '../components/CarouselHero'
 
 /**
  * Home.
  *
- * The hero follows the IRIS_AI reference's corner-pinned composition: a label
- * top-left, section marker and counter top-right, the film title bottom-left,
- * its synopsis and actions bottom-right, a scroll hint centred below, and the
- * featured artwork owning the middle. Every value shown is real — the counter
- * tracks the actual featured list, and no row is labelled "trending", because
- * the backend has no trending signal.
+ * The hero is a 3D carousel of real poster artwork, built from whichever list
+ * the API actually returned: the account's NeuMF recommendations when it has a
+ * fitted embedding, and the most-rated films when it does not. The eyebrow,
+ * the subtitle and the model tag all change with that, so the page never
+ * implies personalisation it does not have.
  */
 export default function Discover() {
   const { user } = useAuth()
-  const reduced = useReducedMotion()
-  const [selectedId, setSelectedId] = useState(null)
 
   const status = useApi(() => userApi.status(), [])
   const recs = useApi(() => recommendationApi.mine({ limit: 18, model: 'neumf' }), [])
@@ -38,134 +33,38 @@ export default function Discover() {
   )
 
   const recItems = useMemo(() => recs.data?.items || [], [recs.data])
-  const featuredMovies = recItems.length ? recItems : (mostRated.data?.items || [])
-  const selectedIndex = Math.max(0, featuredMovies.findIndex((m) => m.movie_id === selectedId))
-  const selected = featuredMovies[selectedIndex] || featuredMovies[0]
-  const featuredDetail = useApi(
-    () => movieApi.detail(selected.movie_id), [selected?.movie_id], { enabled: Boolean(selected) })
-  const featured = featuredDetail.data?.movie_id === selected?.movie_id ? featuredDetail.data : selected
-
   const personalised = recs.data?.personalised
+  const heroMovies = recItems.length ? recItems : (mostRated.data?.items || [])
+  const heroLoading = recs.loading || (recItems.length === 0 && mostRated.loading)
 
   return (
     <div className="space-y-10">
-      <div className="dashboard-intro flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="eyebrow">CINEMATCH <span className="text-ink-faint">/</span> DISCOVER</p>
-          <h1 className="display mt-3 text-3xl sm:text-4xl">
-            Welcome back<em>{user?.username ? `, ${user.username}` : ''}</em>
-          </h1>
-        </div>
-        <Link to="/app/recommendations" className="dashboard-pill">
-          Explore your picks <ArrowUpRight size={16} />
-        </Link>
-      </div>
-
-      <section className="cinema-hero dashboard-feature relative flex min-h-[560px] flex-col rounded-3xl border border-white/10 px-6 pb-7 pt-7 sm:px-10">
-        <AnimatePresence initial={false}>
-          {(featured?.backdrop_url || featured?.poster_url) && (
-            <motion.div
-              key={featured.movie_id}
-              className="feature-backdrop"
-              style={{ backgroundImage: `url("${featured.backdrop_url || featured.poster_url}")` }}
-              initial={{ opacity: 0, scale: reduced ? 1 : 1.05 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: reduced ? 0 : 0.7 }}
-              aria-hidden="true"
-            />
-          )}
-        </AnimatePresence>
-        <div className="hero-orbit hero-orbit-one" aria-hidden="true" />
-        <div className="hero-orbit hero-orbit-two" aria-hidden="true" />
-        <div className="feature-grid" aria-hidden="true" />
-
-        {featured && (
-          <motion.div
-            key={`poster-${featured.movie_id}`}
-            className="feature-poster hidden lg:block"
-            initial={reduced ? false : { opacity: 0, y: 25, rotate: 5 }}
-            animate={{ opacity: 1, y: 0, rotate: 0 }}
-            transition={{ duration: 0.7 }}
-          >
-            <Poster movie={featured} rounded="rounded-2xl" />
-          </motion.div>
-        )}
-
-        {/* top-left label · top-right marker + counter */}
-        <div className="relative z-10 flex items-start justify-between gap-4">
-          <p className="feature-label">{personalised ? 'Featured for you' : 'Most rated'}</p>
-          <div className="flex items-center gap-4">
-            <SectionMarker letter="A" />
-            <Counter index={selectedIndex} total={featuredMovies.length} />
-          </div>
-        </div>
-
-        <div className="flex-1" />
-
-        {/* bottom-left headline · bottom-right synopsis + actions */}
-        <div className="relative z-10 grid items-end gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">
-          <div key={featured?.movie_id} className="animate-[page-enter_.45s_ease_both]">
-            <h2 className="feature-title display text-4xl sm:text-6xl">
-              {featured?.title || <>Discover something <em>extraordinary</em></>}
-            </h2>
-            {featured && (
-              <p className="mono-tag mt-4">
-                {[featured.release_year, ...(featured.genres || []).slice(0, 3)].filter(Boolean).join('  ·  ')}
-              </p>
-            )}
-          </div>
-
-          <div className="lg:pb-1">
-            {featured?.overview && (
-              <p className="line-clamp-4 text-sm leading-relaxed text-plum-600">{featured.overview}</p>
-            )}
-            <div className="mt-5 flex flex-wrap gap-3">
-              {featured && (
-                <Link
-                  to={`/app/movies/${featured.movie_id}`}
-                  className="rounded-full bg-accent-500 px-6 py-2.5 font-mono text-xs font-semibold uppercase tracking-[.14em] text-black transition hover:bg-accent-400"
-                >
-                  Movie details
-                </Link>
-              )}
-              <Link
-                to="/app/movies"
-                className="rounded-full border border-white/30 px-6 py-2.5 font-mono text-xs font-semibold uppercase tracking-[.14em] text-plum-700 transition hover:border-accent-500 hover:text-accent-300"
-              >
-                Browse
-              </Link>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="feature-selector no-scrollbar relative z-10 mt-7 flex gap-2 overflow-x-auto pb-1 pt-2"
-          aria-label="Choose a featured movie"
-        >
-          {featuredMovies.map((movie) => (
-            <button
-              key={movie.movie_id}
-              type="button"
-              onClick={() => setSelectedId(movie.movie_id)}
-              aria-label={`Feature ${movie.title}`}
-              aria-pressed={selected?.movie_id === movie.movie_id}
-              className={`h-16 w-11 shrink-0 overflow-hidden rounded-lg border-2 transition duration-300 hover:-translate-y-1 ${
-                selected?.movie_id === movie.movie_id
-                  ? 'border-accent-500 shadow-[0_0_18px_rgba(232,184,75,.45)]'
-                  : 'border-transparent opacity-60 hover:opacity-100'
-              }`}
+      <CarouselHero
+        movies={heroMovies}
+        loading={heroLoading}
+        eyebrow={personalised ? 'Featured for you' : 'Most rated'}
+        title={<>Step into your <em>next obsession</em></>}
+        subtitle={personalised
+          ? `Drawn from your own recommendations${user?.username ? `, ${user.username}` : ''}. Drag, swipe or tap a poster to open it.`
+          : 'The most-rated films in the catalog. Rate a few and this becomes yours. Drag, swipe or tap a poster to open it.'}
+        statusRight={recs.data?.model_used ? `Model: ${recs.data.model_used}` : undefined}
+        actions={(
+          <>
+            <Link
+              to="/app/recommendations"
+              className="flex items-center gap-2 rounded-full bg-accent-500 px-6 py-2.5 font-mono text-xs font-semibold uppercase tracking-[.14em] text-black transition hover:bg-accent-400"
             >
-              <Poster movie={movie} rounded="rounded-md" />
-            </button>
-          ))}
-        </div>
-
-        <p className="relative z-10 mt-5 flex items-center justify-center gap-2 text-ink-faint" aria-hidden="true">
-          <ArrowDown size={14} />
-          <span className="mono-tag">scroll</span>
-        </p>
-      </section>
+              Explore your picks <ArrowUpRight size={15} />
+            </Link>
+            <Link
+              to="/app/movies"
+              className="rounded-full border border-white/25 px-6 py-2.5 font-mono text-xs font-semibold uppercase tracking-[.14em] text-plum-700 transition hover:border-accent-500 hover:text-accent-300"
+            >
+              Browse the catalog
+            </Link>
+          </>
+        )}
+      />
 
       <div className="cinema-data-grid">
         <div>
