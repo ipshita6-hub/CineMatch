@@ -29,6 +29,28 @@ services:
       # predicted star ratings.
       - key: LIGHT_INFERENCE
         value: "1"
+      # A container sees the host's core count, not its 0.1 CPU share. Without
+      # these, torch starts one thread per host core and every fold-in optimiser
+      # step pays an OpenMP fork/join barrier with those threads spin-waiting.
+      # MALLOC_ARENA_MAX caps glibc's per-thread arenas, which otherwise inflate
+      # RSS on a box that has only ~43 MB of headroom.
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: NUMEXPR_NUM_THREADS
+        value: "1"
+      - key: TORCH_NUM_THREADS
+        value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      # Cold-start fold-in steps. 220 is the training-time default; with frozen
+      # item weights the loss has plateaued well before 120, and each step is
+      # wall-clock on a shared tenth of a CPU.
+      - key: FOLD_IN_STEPS
+        value: "120"
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET

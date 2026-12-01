@@ -43,3 +43,37 @@ def test_eda_metrics_available(client):
     if body["status"] == "ok":
         assert body["sparsity"]["num_users"] > 0
         assert len(body["rating_distribution"]) == 10
+
+
+def test_a_server_error_still_carries_cors_headers(client):
+    """A 500 must reach the browser WITH Access-Control-Allow-Origin.
+
+    Starlette's ServerErrorMiddleware is always the outermost layer, so a
+    handler registered for `Exception` produces its response outside
+    CORSMiddleware and the header is missing. The browser then reports the
+    failure as a CORS problem, which sends you debugging an allow-list that was
+    never wrong. CatchAllErrorsMiddleware exists to convert the exception into a
+    response *below* CORS so the headers get attached on the way out.
+    """
+    from app.core.config import settings
+    from app.main import app
+
+    async def boom():
+        raise RuntimeError("simulated failure inside a route")
+
+    app.add_api_route("/__boom_test", boom, methods=["GET"])
+    try:
+        origin = settings.cors_origin_list[0]
+        r = client.get("/__boom_test", headers={"Origin": origin})
+        assert r.status_code == 500
+        assert r.json()["error"] == "internal_error"
+        assert r.headers.get("access-control-allow-origin") == origin
+    finally:
+        app.router.routes = [rt for rt in app.router.routes
+                             if getattr(rt, "path", None) != "/__boom_test"]
+
+
+def test_torch_is_pinned_to_one_thread():
+    """Extra threads are fork/join overhead, not parallelism, on 0.1 CPU."""
+    import torch
+    assert torch.get_num_threads() == 1

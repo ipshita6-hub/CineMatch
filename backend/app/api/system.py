@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core import memory
 from app.core.config import settings
+from app.services import fitting
 from app.db.session import get_db
 from app.schemas.models import HealthResponse
 from ml import config as C
@@ -47,6 +49,8 @@ def health(db: Session = Depends(get_db)) -> HealthResponse:
         models_loaded=loaded,
         active_model_version=version,
         dataset=dataset,
+        memory=memory.report(),
+        fit_queue_depth=fitting.queue_depth(),
     )
 
 

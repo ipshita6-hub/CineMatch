@@ -34,6 +34,15 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     recommendation_cache_ttl: int = 300
 
+    # Cold-start fold-in. Fitting runs on a background worker thread so the
+    # onboarding request can return as soon as the ratings are saved.
+    #   fit_inline              run the fit synchronously instead (tests, local debugging)
+    #   fit_stale_after_seconds a fit still pending after this is re-queued
+    #   fit_memory_headroom_mb  skip the fit below this much free memory
+    fit_inline: bool = False
+    fit_stale_after_seconds: int = 180
+    fit_memory_headroom_mb: int = 110
+
     @field_validator("database_url", "test_database_url", mode="before")
     @classmethod
     def use_psycopg3(cls, value: str) -> str:

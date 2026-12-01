@@ -11,6 +11,10 @@ import sys
 from pathlib import Path
 
 os.environ["APP_TESTING"] = "1"
+# Fit synchronously in tests. The suite asserts on the embedding immediately
+# after onboarding, and a background thread would make that a race. The async
+# path has its own coverage in test_fitting.py, which turns this off.
+os.environ.setdefault("FIT_INLINE", "1")
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))

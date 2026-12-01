@@ -24,6 +24,33 @@ from ml.models.neumf import NeuMF
 from ml.models.rating_predictor import RatingPredictor
 from ml.training.data import SeenIndex
 
+def _configure_threads() -> None:
+    """Pin torch to one thread unless told otherwise.
+
+    The env vars in app/main.py and scripts/start_render.py cover the normal
+    paths, but they only work if they are set before OpenMP initialises. This is
+    the runtime backstop for everything else - pytest, a hand-rolled uvicorn, a
+    notebook - and it is cheap. On a 0.1 CPU container, extra threads are pure
+    fork/join overhead, not parallelism.
+    """
+    try:
+        torch.set_num_threads(max(1, int(os.environ.get("TORCH_NUM_THREADS", "1"))))
+    except (ValueError, RuntimeError):
+        pass
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:
+        # Raised if the interop pool has already started; harmless.
+        pass
+
+
+_configure_threads()
+
+# Optimiser steps for the cold-start fold-in. Lower on a constrained host: with
+# a frozen item table and a handful of ratings the loss has long plateaued well
+# before 220, and every step is wall-clock on a shared tenth of a CPU.
+FOLD_IN_STEPS = max(20, int(os.environ.get("FOLD_IN_STEPS", "220")))
+
 MODEL_NEUMF = "neumf"
 MODEL_MF = "mf"
 MODEL_POPULARITY = "popularity"
@@ -328,7 +355,7 @@ class RecommenderService:
 
     # --------------------------------------------------------------- fold-in
     def fit_user_embedding(
-        self, rated: list[tuple[int, float]], *, steps: int = 220, lr: float = 0.08,
+        self, rated: list[tuple[int, float]], *, steps: int = FOLD_IN_STEPS, lr: float = 0.08,
         negatives: int = 8, seed: int = C.SEED,
     ) -> UserVectors:
         """Fit ONE new user's vectors with every item parameter frozen.

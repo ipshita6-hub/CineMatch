@@ -110,3 +110,38 @@ def test_account_endpoints_require_authentication(client):
     for path in ["/users/me/preferences", "/users/me/ratings",
                  "/users/me/history", "/users/me/status", "/recommendations/me"]:
         assert client.get(path).status_code == 401
+
+
+def test_onboarding_is_one_batched_transaction(auth_client, client):
+    """24 ratings must not mean ~120 sequential round trips.
+
+    Onboarding used to call a commit-per-rating helper in a loop. Against a
+    managed database that scales to zero, that was most of the time the request
+    took, and it meant a half-saved onboarding was possible.
+    """
+    from sqlalchemy import event
+    from app.db.session import engine
+
+    statements: list[str] = []
+
+    def count(conn, cursor, statement, params, context, executemany):
+        statements.append(statement)
+
+    movie_ids = [m["movie_id"] for m in client.get(
+        "/movies", params={"page_size": 24, "sort": "popularity"}).json()["items"]]
+    payload = {"preferred_genres": ["Action"],
+               "ratings": [{"movie_id": m, "rating": 4.5} for m in movie_ids]}
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        r = auth_client.post("/users/me/onboarding", json=payload)
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+
+    assert r.status_code == 200
+    assert r.json()["ratings_recorded"] == len(movie_ids)
+    inserts = [s for s in statements if s.lstrip().upper().startswith("INSERT INTO RATINGS")]
+    assert len(inserts) <= 2, f"ratings were not batched: {len(inserts)} INSERT statements"
+
+    status = auth_client.get("/users/me/status").json()
+    assert status["ratings_submitted"] == len(movie_ids)

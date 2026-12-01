@@ -159,6 +159,11 @@ class OnboardingResponse(BaseModel):
     embedding_fitted: bool
     embedding_detail: str
     personalisation_available: bool
+    # Fitting now happens on a background worker, so the answer to "is my model
+    # ready" usually arrives later, via /users/me/status. Defaulted so an older
+    # client that ignores these fields is unaffected.
+    fit_status: str = "ready"
+    fit_queued: bool = False
 
 
 # ---------------------------------------------------------------- system
@@ -169,6 +174,10 @@ class HealthResponse(BaseModel):
     models_loaded: dict[str, bool]
     active_model_version: str | None
     dataset: str
+    # Optional so nothing breaks if a caller is on the old shape. `memory` is
+    # how we watch the 512 MB ceiling on the free tier without shell access.
+    memory: dict | None = None
+    fit_queue_depth: int = 0
 
 
 class MetricsResponse(BaseModel):

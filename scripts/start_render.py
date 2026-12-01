@@ -10,6 +10,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 
+# Set before ANY import that might reach torch, and before the uvicorn exec
+# below. OpenMP reads these once, when it initialises; a later change is
+# ignored. A container sees the host's core count rather than its CPU share, so
+# without this torch spawns a thread per host core and spends the whole fold-in
+# in fork/join barriers on a tenth of a CPU. `setdefault` leaves Render
+# dashboard values in charge.
+for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+             "NUMEXPR_NUM_THREADS", "TORCH_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+
+
 def main() -> None:
     from app.core.config import settings
 
@@ -28,7 +40,10 @@ def main() -> None:
         subprocess.run([sys.executable, str(ROOT / "scripts/seed_movies.py")], cwd=ROOT, check=True)
     else:
         print(f"Catalog already contains {count} movies; preserving existing data", flush=True)
-    os.execv(sys.executable, [sys.executable, "-m", "uvicorn", "app.main:app", "--app-dir", str(ROOT / "backend"), "--host", "0.0.0.0", "--port", os.environ.get("PORT", "10000"), "--workers", "1"])
+    # execve rather than execv so the thread-limit vars set above are passed on
+    # explicitly rather than relying on os.environ staying in sync with the C
+    # level environ.
+    os.execve(sys.executable, [sys.executable, "-m", "uvicorn", "app.main:app", "--app-dir", str(ROOT / "backend"), "--host", "0.0.0.0", "--port", os.environ.get("PORT", "10000"), "--workers", "1"], os.environ)
 
 
 if __name__ == "__main__":

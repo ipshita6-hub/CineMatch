@@ -7,6 +7,7 @@ never pays model-construction cost.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -20,9 +21,25 @@ from fastapi.responses import JSONResponse
 # Make the repository root importable so `ml.*` resolves without installation.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+# Thread limits MUST be set before the first `import torch` anywhere in the
+# process - OpenMP reads them when it initialises and ignores later changes.
+# The imports below pull in `ml.inference`, which imports torch, so this block
+# has to stay above them.
+#
+# Why: a container sees the HOST's core count, not its CPU share. On Render's
+# 0.1 CPU free tier torch would spawn one thread per host core and every
+# optimiser step would pay a fork/join barrier with those threads spin-waiting
+# for a tenth of a CPU. `setdefault` so a real environment value still wins.
+for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+             "NUMEXPR_NUM_THREADS", "TORCH_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+
 from app.api import auth, metrics, movies, recommendations, system  # noqa: E402
 from app.core.config import settings  # noqa: E402
+from app.core.middleware import CatchAllErrorsMiddleware  # noqa: E402
 from app.api import users  # noqa: E402
+from app.services import fitting  # noqa: E402
 from app.services.latency import latency_tracker  # noqa: E402
 from app.services.tmdb import tmdb_service  # noqa: E402
 
@@ -46,7 +63,14 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("model artifacts could not be loaded; "
                          "API will serve fallbacks and report degraded health")
+
+    # The fold-in worker must be started here, not in scripts/start_render.py:
+    # that script execs uvicorn, which replaces the process image and would take
+    # any thread started beforehand with it.
+    fitting.start_worker()
+    fitting.sweep_orphans()
     yield
+    fitting.stop_worker()
     tmdb_service.close()
 
 
@@ -61,13 +85,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Middleware order is subtle: `add_middleware` inserts at index 0, so the LAST
+# one added ends up OUTERMOST. We want CORS outermost, and the catch-all inside
+# it, so that an exception becomes a response *below* CORS and then travels back
+# out through it picking up the headers. Reordering alone does not achieve this -
+# see the module docstring in app/core/middleware.py.
+#
+# Realised stack:
+#   ServerError > CORS > timing > CatchAllErrors > Exception > router
+app.add_middleware(CatchAllErrorsMiddleware)
 
 
 @app.middleware("http")
@@ -80,6 +106,16 @@ async def timing_middleware(request: Request, call_next):
     latency_tracker.record(f"{request.method} {name}", elapsed_ms)
     response.headers["X-Response-Time-ms"] = f"{elapsed_ms:.2f}"
     return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Response-Time-ms"],
+)
 
 
 @app.exception_handler(RequestValidationError)
@@ -100,12 +136,26 @@ async def validation_handler(request: Request, exc: RequestValidationError):
 
 @app.exception_handler(Exception)
 async def unhandled_handler(request: Request, exc: Exception):
-    logger.exception("unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(
+    """Last resort, for exceptions raised ABOVE the catch-all middleware.
+
+    Starlette always runs this inside `ServerErrorMiddleware`, which is outside
+    `CORSMiddleware`, so the response cannot pick up CORS headers on its way out
+    and we have to attach them by hand. Nearly everything is caught lower down by
+    `CatchAllErrorsMiddleware`; reaching here means the failure was in the CORS or
+    timing layer itself, so the distinct log message is worth having.
+    """
+    logger.exception("unhandled error above CORS on %s %s", request.method, request.url.path)
+    response = JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"error": "internal_error",
                  "detail": "An unexpected error occurred. The incident has been logged."},
     )
+    origin = request.headers.get("origin")
+    if origin and origin in settings.cors_origin_list:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
+    return response
 
 
 app.include_router(system.router)

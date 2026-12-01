@@ -67,7 +67,9 @@ class RecommendationService:
 
     def load_vectors(self, db: Session, user: User) -> UserVectors | None:
         row = db.query(UserEmbedding).filter(UserEmbedding.user_id == user.id).one_or_none()
-        if row is None:
+        if row is None or not row.vectors:
+            # A row with no vectors is a fit that is queued or has failed, not a
+            # corrupt one - returning None here keeps it out of the error log.
             return None
         try:
             return UserVectors.from_json(row.vectors)
@@ -93,12 +95,13 @@ class RecommendationService:
 
         existing = db.query(UserEmbedding).filter(UserEmbedding.user_id == user.id).one_or_none()
         if existing is None:
-            db.add(UserEmbedding(user_id=user.id, vectors=vectors.to_json(),
-                                 n_ratings=len(rated), is_stale=False))
-        else:
-            existing.vectors = vectors.to_json()
-            existing.n_ratings = len(rated)
-            existing.is_stale = False
+            existing = UserEmbedding(user_id=user.id)
+            db.add(existing)
+        existing.vectors = vectors.to_json()
+        existing.n_ratings = len(rated)
+        existing.is_stale = False
+        existing.fit_status = "ready"
+        existing.fit_error = None
         db.commit()
         invalidate_user(user.id)
         return True, (f"Fitted a NeuMF user embedding from {len(rated)} ratings in "

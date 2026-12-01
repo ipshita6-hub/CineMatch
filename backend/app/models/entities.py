@@ -106,10 +106,22 @@ class UserEmbedding(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"),
                                          unique=True, index=True)
-    vectors: Mapped[str] = mapped_column(Text, nullable=False)
+    # Nullable: a row is created the moment a fit is queued, before any vectors
+    # exist, so /users/me/status can report "fitting" rather than "no profile".
+    vectors: Mapped[str | None] = mapped_column(Text, nullable=True)
     n_ratings: Mapped[int] = mapped_column(Integer, default=0)
     model_version: Mapped[str] = mapped_column(String(64), default="neumf")
+    # is_stale means "the stored vectors no longer reflect the user's ratings".
+    # fit_status says what is being done about it:
+    #   pending | running | ready | failed | deferred
     is_stale: Mapped[bool] = mapped_column(Boolean, default=False)
+    fit_status: Mapped[str] = mapped_column(String(16), default="ready",
+                                            server_default="ready", nullable=False)
+    fit_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fit_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
+                                                              nullable=True)
+    fit_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
+                                                            nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow,
                                                  onupdate=_utcnow)
 
