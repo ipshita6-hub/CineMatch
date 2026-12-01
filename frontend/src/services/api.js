@@ -24,15 +24,32 @@ api.interceptors.response.use(
   },
 )
 
-/** Turns any axios failure into a short sentence a user can act on. */
+/** Turns any axios failure into a short sentence a user can act on.
+ *
+ * The developer-facing wording ("is the backend running?", the raw base URL) is
+ * only useful while running locally. In production it is both confusing and a
+ * small information leak, so those branches are gated on DEV.
+ */
 export function errorMessage(error, fallback = 'Something went wrong.') {
-  if (error?.code === 'ECONNABORTED') return 'The request timed out. Is the backend running?'
+  const isDev = Boolean(import.meta.env?.DEV)
+  if (error?.code === 'ECONNABORTED') {
+    return isDev
+      ? 'The request timed out. Is the backend running?'
+      : 'The server took too long to answer — it may be waking up. Please try again in a moment.'
+  }
   if (error?.message === 'Network Error') {
-    return `Cannot reach the API at ${baseURL}. Start the backend and try again.`
+    return isDev
+      ? `Cannot reach the API at ${baseURL}. Start the backend and try again.`
+      : 'We could not reach the server. It may be restarting — please try again in a few seconds.'
   }
   const detail = error?.response?.data?.detail
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail) && detail.length) return detail[0].msg || fallback
+  // Before falling through to data.error, which for a 500 is the bare token
+  // "internal_error" — not something to show a person.
+  if (error?.response?.status >= 500) {
+    return 'The server hit an unexpected error. Please try again.'
+  }
   return error?.response?.data?.error || fallback
 }
 
@@ -64,7 +81,11 @@ export const userApi = {
   ratings: () => api.get('/users/me/ratings').then((r) => r.data),
   history: () => api.get('/users/me/history').then((r) => r.data),
   status: () => api.get('/users/me/status').then((r) => r.data),
-  onboarding: (body) => api.post('/users/me/onboarding', body).then((r) => r.data),
+  // Onboarding now only saves; the fit happens on a background worker, so this
+  // should answer in about a second. 90s would just make a hang feel like one.
+  onboarding: (body) => api.post('/users/me/onboarding', body, { timeout: 30000 })
+    .then((r) => r.data),
+  refit: () => api.post('/users/me/embedding/refit').then((r) => r.data),
 }
 
 export const metricsApi = {

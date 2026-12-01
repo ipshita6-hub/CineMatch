@@ -1,25 +1,31 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, Info, Search } from 'lucide-react'
+import { Info, Loader2, Search } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { useApi } from '../hooks/useApi'
+import { useFitStatus } from '../hooks/useFitStatus'
 import { movieApi, recommendationApi, userApi } from '../services/api'
 import MovieRow from '../components/MovieRow'
-import CarouselHero from '../components/CarouselHero'
+import SpotlightHero from '../components/SpotlightHero'
 
 /**
  * Home.
  *
- * The hero is a 3D carousel of real poster artwork, built from whichever list
- * the API actually returned: the account's NeuMF recommendations when it has a
- * fitted embedding, and the most-rated films when it does not. The eyebrow,
- * the subtitle and the model tag all change with that, so the page never
- * implies personalisation it does not have.
+ * Deliberately not the landing page: that one is a rotating cylinder of
+ * posters, this is a single-film spotlight. Same data, different composition.
+ *
+ * The hero shows whichever list the API actually returned - the account's NeuMF
+ * recommendations when it has a fitted embedding, the most-rated films when it
+ * does not - and the label says which, so the page never implies
+ * personalisation it does not have.
+ *
+ * Fitting happens on a background worker after onboarding, so this page polls
+ * for it and swaps popularity rows for personalised ones on its own.
  */
 export default function Discover() {
   const { user } = useAuth()
 
-  const status = useApi(() => userApi.status(), [])
+  const status = useFitStatus()
   const recs = useApi(() => recommendationApi.mine({ limit: 18, model: 'neumf' }), [])
   const mostRated = useApi(() => movieApi.list({ sort: 'popularity', page_size: 18 }), [])
   const topRated = useApi(() => movieApi.list({ sort: 'rating', page_size: 18, min_ratings: 5000 }), [])
@@ -32,6 +38,15 @@ export default function Discover() {
     [favouriteGenre], { enabled: Boolean(favouriteGenre) },
   )
 
+  // The embedding finished fitting in the background: everything computed from
+  // the old, unpersonalised state is now stale.
+  useEffect(() => {
+    if (!status.justFitted) return
+    status.acknowledgeFit()
+    recs.reload()
+    prefs.reload()
+  }, [status, recs, prefs])
+
   const recItems = useMemo(() => recs.data?.items || [], [recs.data])
   const personalised = recs.data?.personalised
   const heroMovies = recItems.length ? recItems : (mostRated.data?.items || [])
@@ -39,31 +54,12 @@ export default function Discover() {
 
   return (
     <div className="space-y-10">
-      <CarouselHero
+      <SpotlightHero
         movies={heroMovies}
         loading={heroLoading}
-        eyebrow={personalised ? 'Featured for you' : 'Most rated'}
-        title={<>Step into your <em>next obsession</em></>}
-        subtitle={personalised
-          ? `Drawn from your own recommendations${user?.username ? `, ${user.username}` : ''}. Drag, swipe or tap a poster to open it.`
-          : 'The most-rated films in the catalog. Rate a few and this becomes yours. Drag, swipe or tap a poster to open it.'}
+        label={personalised ? 'Featured for you' : 'Most rated'}
+        title={user?.username ? `Welcome back, ${user.username}` : 'Welcome back'}
         statusRight={recs.data?.model_used ? `Model: ${recs.data.model_used}` : undefined}
-        actions={(
-          <>
-            <Link
-              to="/app/recommendations"
-              className="flex items-center gap-2 rounded-full bg-accent-500 px-6 py-2.5 font-mono text-xs font-semibold uppercase tracking-[.14em] text-black transition hover:bg-accent-400"
-            >
-              Explore your picks <ArrowUpRight size={15} />
-            </Link>
-            <Link
-              to="/app/movies"
-              className="rounded-full border border-white/25 px-6 py-2.5 font-mono text-xs font-semibold uppercase tracking-[.14em] text-plum-700 transition hover:border-accent-500 hover:text-accent-300"
-            >
-              Browse the catalog
-            </Link>
-          </>
-        )}
       />
 
       <div className="cinema-data-grid">
@@ -96,7 +92,35 @@ export default function Discover() {
         </Link>
       </div>
 
-      {recs.data && !recs.data.personalised && (
+      {status.pending && (
+        <div className="glass flex items-start gap-3 rounded-xl p-4">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-gold-600" />
+          <p className="text-sm text-plum-600">
+            {status.fitStatus === 'deferred'
+              ? 'The server is briefly low on memory, so your NeuMF embedding is queued. We retry automatically — nothing is lost.'
+              : 'Fitting your NeuMF embedding from your ratings. Showing the most-rated films meanwhile; this page updates itself when it lands.'}
+          </p>
+        </div>
+      )}
+
+      {status.fitStatus === 'failed' && (
+        <div className="glass flex flex-wrap items-start gap-3 rounded-xl p-4">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+          <p className="flex-1 text-sm text-plum-600">
+            We could not fit your embedding.{status.fitError ? ` ${status.fitError}` : ''}{' '}
+            Your ratings are safe and you are seeing popularity picks meanwhile.
+          </p>
+          <button
+            type="button"
+            onClick={() => userApi.refit().then(() => status.reload())}
+            className="rounded-lg border border-blush-300 px-3 py-1.5 text-xs font-semibold text-plum-600 transition hover:border-accent-500 hover:text-plum-900"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {recs.data && !recs.data.personalised && !status.pending && (
         <div className="glass flex items-start gap-3 rounded-xl p-4">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-gold-600" />
           <p className="text-sm text-plum-600">
