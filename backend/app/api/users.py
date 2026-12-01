@@ -18,7 +18,7 @@ from app.schemas.models import (
     RatingRequest, RatingResponse,
 )
 from app.services import fitting
-from app.services.catalog import build_responses
+from app.services.catalog import build_responses, display_title
 from app.services.recommender import get_recommendation_service, invalidate_user
 
 router = APIRouter(prefix="/users/me", tags=["users"])
@@ -123,7 +123,8 @@ def submit_rating(payload: RatingRequest, db: Session = Depends(get_db),
     if fitting.mark_pending(db, user, n_ratings) is not None:
         db.commit()
         fitting.enqueue_fit(user.id)
-    return RatingResponse(movie_id=row.movie_id, title=movie.title if movie else None,
+    return RatingResponse(movie_id=row.movie_id,
+                          title=display_title(movie.title) if movie else None,
                           rating=row.rating, created_at=row.created_at,
                           updated_at=row.updated_at)
 
@@ -175,7 +176,8 @@ def my_history(db: Session = Depends(get_db), user: User = Depends(get_current_u
         "count": len(rows),
         "items": [{
             "movie_id": r.movie_id,
-            "title": movies[r.movie_id].title if r.movie_id in movies else None,
+            "title": (display_title(movies[r.movie_id].title)
+                      if r.movie_id in movies else None),
             "score": r.recommendation_score, "rank": r.rank,
             "model_name": r.model_name, "created_at": r.created_at,
         } for r in rows],

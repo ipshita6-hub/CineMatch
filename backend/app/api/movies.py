@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_optional_user
 from app.db.session import get_db
 from app.models.entities import Movie, Rating, User
 from app.schemas.models import MovieDetailResponse, MovieListResponse
-from app.services.catalog import build_responses, split_genres
+from app.services.catalog import build_responses, split_genres, search_terms
 from app.services.recommender import get_recommendation_service
 
 router = APIRouter(prefix="/movies", tags=["movies"])
@@ -49,7 +49,10 @@ def list_movies(
 
     q = db.query(Movie)
     if search:
-        q = q.filter(Movie.title.ilike(f"%{search}%"))
+        # Match either form of the title: the page shows "The Matrix" but the
+        # column holds "Matrix, The", so searching the raw query alone fails.
+        patterns = [Movie.title.ilike(f"%{term}%") for term in search_terms(search)]
+        q = q.filter(patterns[0] if len(patterns) == 1 else or_(*patterns))
     if genre:
         q = q.filter(Movie.genres.ilike(f"%{genre}%"))
     if min_year is not None:

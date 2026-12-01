@@ -145,3 +145,35 @@ def test_onboarding_is_one_batched_transaction(auth_client, client):
 
     status = auth_client.get("/users/me/status").json()
     assert status["ratings_submitted"] == len(movie_ids)
+
+
+def test_titles_read_naturally_not_in_sort_order():
+    """MovieLens stores "Shawshank Redemption, The"; a page should not."""
+    from app.services.catalog import display_title
+
+    assert display_title("Shawshank Redemption, The (1994)") == "The Shawshank Redemption (1994)"
+    assert display_title("Matrix, The (1999)") == "The Matrix (1999)"
+    assert display_title("Misérables, Les (1995)") == "Les Misérables (1995)"
+    # The apostrophe article attaches directly.
+    assert display_title("Auberge espagnole, L' (2002)") == "L'Auberge espagnole (2002)"
+    # Alternate-language titles in parentheses follow the same convention.
+    assert display_title("Postman, The (Postino, Il) (1994)") == "The Postman (Il Postino) (1994)"
+    # Titles that are already natural must be left exactly alone.
+    assert display_title("Pulp Fiction (1994)") == "Pulp Fiction (1994)"
+    assert display_title("Star Wars: Episode IV - A New Hope (1977)") == \
+        "Star Wars: Episode IV - A New Hope (1977)"
+    assert display_title("Seven (a.k.a. Se7en) (1995)") == "Seven (a.k.a. Se7en) (1995)"
+    assert display_title(None) is None
+
+
+def test_search_finds_a_film_by_the_title_as_displayed(client):
+    """Typing what the page shows must work, even though the column differs."""
+    natural = client.get("/movies", params={"search": "The Shawshank Redemption"}).json()
+    titles = [m["title"] for m in natural["items"]]
+    assert any("Shawshank" in t for t in titles), titles
+    # And the displayed title is the natural one.
+    assert any(t.startswith("The Shawshank Redemption") for t in titles), titles
+
+    # The bare form still works, and finds the same film.
+    bare = client.get("/movies", params={"search": "Shawshank"}).json()
+    assert {m["movie_id"] for m in natural["items"]} & {m["movie_id"] for m in bare["items"]}
